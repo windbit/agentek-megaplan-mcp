@@ -1,12 +1,22 @@
-const TIMEOUT = 15_000;
+const TIMEOUT = 60_000;
 const MAX_RETRIES = 3;
 
 let cachedToken: string | null = null;
 
 function getDomain(): string {
   const domain = process.env.MEGAPLAN_DOMAIN;
-  if (!domain) throw new Error("MEGAPLAN_DOMAIN is not set");
-  return domain.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  const host = domain?.trim().toLowerCase().replace(/^https:\/\//, "").replace(/\/$/, "");
+  if (!host) {
+    throw new Error("Set MEGAPLAN_DOMAIN to your cloud portal address.");
+  }
+  const cloudHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+  if (cloudHost.test(host)) {
+    return `${host}.megaplan.ru`;
+  }
+  if (!host.endsWith(".megaplan.ru") || !cloudHost.test(host.slice(0, -".megaplan.ru".length))) {
+    throw new Error("Enter a cloud Megaplan portal such as company.megaplan.ru.");
+  }
+  return host;
 }
 
 function getBaseUrl(): string {
@@ -20,19 +30,20 @@ async function authenticate(): Promise<string> {
     throw new Error("Either MEGAPLAN_TOKEN or (MEGAPLAN_LOGIN + MEGAPLAN_PASSWORD) must be set");
   }
 
-  const response = await fetch(`https://${getDomain()}/api/v3/auth/access_token`, {
+  const form = new FormData();
+  form.set("username", login);
+  form.set("password", password);
+  form.set("grant_type", "password");
+  const response = await fetch(`${getBaseUrl()}/auth/access_token`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "Accept": "application/json" },
-    body: JSON.stringify({
-      username: login,
-      password: password,
-      grant_type: "password",
-    }),
+    headers: { Accept: "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(TIMEOUT),
+    body: form,
   });
 
   if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`Megaplan auth failed (${response.status}): ${text}`);
+    throw new Error(`Megaplan auth failed (${response.status})`);
   }
 
   const data = (await response.json()) as { access_token?: string; data?: { access_token?: string } };
@@ -51,8 +62,8 @@ async function getToken(): Promise<string> {
   return cachedToken;
 }
 
-export async function megaplanGet(path: string, params?: Record<string, string>): Promise<unknown> {
-  const query = params ? `?${new URLSearchParams(params).toString()}` : "";
+export async function megaplanGet(path: string, params?: Record<string, unknown>): Promise<unknown> {
+  const query = params ? `?${encodeURIComponent(JSON.stringify(params))}` : "";
   return megaplanRequest("GET", `${path}${query}`);
 }
 
@@ -60,54 +71,42 @@ export async function megaplanPost(path: string, body: unknown): Promise<unknown
   return megaplanRequest("POST", path, body);
 }
 
-async function megaplanRequest(method: string, path: string, body?: unknown): Promise<unknown> {
-  const token = await getToken();
-
-  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT);
-
-    try {
-      const response = await fetch(`${getBaseUrl()}${path}`, {
-        method,
-        headers: {
-          "Authorization": `Bearer ${token}`,
-          "Content-Type": "application/json",
-          "Accept": "application/json",
-        },
-        body: body ? JSON.stringify(body) : undefined,
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-
-      if (response.status === 401 && cachedToken) {
-        // Token expired, re-authenticate
-        cachedToken = null;
-        const newToken = await getToken();
-        if (newToken !== token) {
-          continue; // Retry with new token
-        }
-      }
-
-      if (response.ok) return response.json();
-
-      if ((response.status === 429 || response.status >= 500) && attempt < MAX_RETRIES) {
-        const delay = Math.min(1000 * 2 ** (attempt - 1), 8000);
-        console.error(`[megaplan-mcp] ${response.status}, retry in ${delay}ms (${attempt}/${MAX_RETRIES})`);
-        await new Promise(r => setTimeout(r, delay));
-        continue;
-      }
-
-      const text = await response.text();
-      throw new Error(`Megaplan HTTP ${response.status}: ${text}`);
-    } catch (error) {
-      clearTimeout(timer);
-      if (error instanceof DOMException && error.name === "AbortError" && attempt < MAX_RETRIES) {
-        console.error(`[megaplan-mcp] Timeout, retry (${attempt}/${MAX_RETRIES})`);
-        continue;
-      }
-      throw error;
+async function megaplanRequest(method: "GET" | "POST", path: string, body?: unknown): Promise<unknown> {
+  const maxAttempts = method === "GET" ? MAX_RETRIES : 1;
+  const url = `${getBaseUrl()}${path}`;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const token = await getToken();
+    const response = await fetch(url, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: "error",
+      signal: AbortSignal.timeout(TIMEOUT),
+    });
+    if (response.ok) {
+      return readApiResponse(response);
+    }
+    const { status } = response;
+    await response.body?.cancel();
+    const renewToken = status === 401 && cachedToken !== null;
+    if (renewToken) {
+      cachedToken = null;
+    }
+    if (attempt === maxAttempts || (!renewToken && status !== 429 && status < 500)) {
+      throw new Error(`Megaplan HTTP ${status}`);
+    }
+    if (!renewToken) {
+      await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** (attempt - 1)));
     }
   }
   throw new Error("Megaplan: all retries exhausted");
+}
+
+async function readApiResponse(response: Response): Promise<unknown> {
+  const result = await response.json() as { meta?: { status?: number } };
+  const status = result?.meta?.status;
+  if (typeof status === "number" && status >= 400) {
+    throw new Error(`Megaplan API error (${status})`);
+  }
+  return result;
 }

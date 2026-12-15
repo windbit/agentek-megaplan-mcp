@@ -131,10 +131,10 @@ describe("get_employees", () => {
 });
 
 describe("get_comments", () => {
-  it("calls /task/:id/comment", async () => {
+  it("calls /task/:id/comments", async () => {
     mockGet.mockResolvedValue({ data: [] });
     await handleGetComments({ subject_type: "task", subject_id: "t1", limit: 25, offset: 0 });
-    expect(mockGet).toHaveBeenCalledWith("/task/t1/comment", { limit: "25", offset: "0" });
+    expect(mockGet).toHaveBeenCalledWith("/task/t1/comments", { limit: "25", offset: "0" });
   });
 });
 
@@ -142,9 +142,9 @@ describe("create_comment", () => {
   it("posts comment on deal", async () => {
     mockPost.mockResolvedValue({ data: { id: "c1" } });
     await handleCreateComment({ subject_type: "deal", subject_id: "d1", text: "Hello" });
-    expect(mockPost).toHaveBeenCalledWith("/deal/d1/comment", expect.objectContaining({
+    expect(mockPost).toHaveBeenCalledWith("/deal/d1/comments", expect.objectContaining({
       contentType: "Comment",
-      text: "Hello",
+      content: "Hello",
       subject: { id: "d1", contentType: "Deal" },
     }));
   });
