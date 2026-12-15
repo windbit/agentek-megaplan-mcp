@@ -2,17 +2,22 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { megaplanGet } from "./client.js";
 import { getTasksSchema, handleGetTasks, createTaskSchema, handleCreateTask } from "./tools/tasks.js";
 import { getDealsSchema, handleGetDeals, createDealSchema, handleCreateDeal } from "./tools/deals.js";
 import { getProjectsSchema, handleGetProjects } from "./tools/projects.js";
 import { getEmployeesSchema, handleGetEmployees } from "./tools/employees.js";
 import { getCommentsSchema, handleGetComments, createCommentSchema, handleCreateComment } from "./tools/comments.js";
+import { registerCrmTools } from "./tools/crm.js";
 
 export function createServer(): McpServer {
   const server = new McpServer({
     name: "megaplan-mcp",
     version: "1.1.0",
   });
+  registerCrmTools(server);
 
   // ── Tasks ──
   server.tool(
@@ -115,6 +120,7 @@ export function createServer(): McpServer {
 
 async function main() {
   const args = process.argv.slice(2);
+  await megaplanGet("/accountInfo");
 
   if (args.includes("--http")) {
     const { startHttpServer } = await import("./http.js");
@@ -124,11 +130,13 @@ async function main() {
     const server = createServer();
     const transport = new StdioServerTransport();
     await server.connect(transport);
-    console.error("[megaplan-mcp] Server started via stdio. 8 tools, 2 skills available.");
+    console.error("[megaplan-mcp] Server started via stdio.");
   }
 }
 
-main().catch((error) => {
-  console.error("[megaplan-mcp] Error:", error);
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  main().catch((error) => {
+    console.error("[megaplan-mcp] Error:", error);
+    process.exitCode = 1;
+  });
+}
