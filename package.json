@@ -1,5 +1,5 @@
 {
-  "name": "@theyahia/megaplan-mcp",
+  "name": "agentek-megaplan-mcp",
   "version": "1.1.0",
   "description": "MCP server for Megaplan — tasks, deals, project management (Russia)",
   "type": "module",
@@ -25,20 +25,22 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
-    "@types/express": "^5.0.6",
     "express": "^5.2.1",
-    "vitest": "^4.1.2",
+    "proper-lockfile": "4.1.2",
     "zod": "^3.24.0"
   },
   "devDependencies": {
+    "@types/express": "^5.0.6",
     "@types/node": "^22.0.0",
+    "@types/proper-lockfile": "^4.1.4",
     "tsx": "^4.19.0",
-    "typescript": "^5.7.0"
+    "typescript": "^5.7.0",
+    "vitest": "^4.1.2"
   },
   "publishConfig": {
     "access": "public"
   },
-  "mcpName": "io.github.theYahia/megaplan-mcp",
+  "mcpName": "io.github.windbit/agentek-megaplan-mcp",
   "keywords": [
     "mcp",
     "mcp-server",
@@ -57,8 +59,8 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/theYahia/megaplan-mcp.git"
+    "url": "git+https://github.com/windbit/agentek-megaplan-mcp.git"
   },
-  "homepage": "https://github.com/theYahia/megaplan-mcp#readme",
+  "homepage": "https://github.com/windbit/agentek-megaplan-mcp#readme",
   "author": "Yahia"
 }

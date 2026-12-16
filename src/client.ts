@@ -1,7 +1,17 @@
+import { z } from "zod";
+
+import { profileSession, type Session } from "./session.js";
+
 const TIMEOUT = 60_000;
 const MAX_RETRIES = 3;
+const TOKEN_RESPONSE = z.object({
+  access_token: z.string().min(1),
+  refresh_token: z.string().min(1).optional(),
+  expires_in: z.coerce.number().positive().optional(),
+});
 
-let cachedToken: string | null = null;
+let session: Session | undefined;
+let pendingLogin: Promise<Session> | undefined;
 
 function getDomain(): string {
   const domain = process.env.MEGAPLAN_DOMAIN;
@@ -23,17 +33,51 @@ function getBaseUrl(): string {
   return `https://${getDomain()}/api/v3`;
 }
 
-async function authenticate(): Promise<string> {
-  const login = process.env.MEGAPLAN_LOGIN;
+async function getToken(): Promise<string> {
+  if (process.env.MEGAPLAN_AUTH_MODE !== "password" && process.env.MEGAPLAN_TOKEN) {
+    return process.env.MEGAPLAN_TOKEN;
+  }
+  if (session && session.expiresAt > Date.now()) {
+    return session.accessToken;
+  }
+  pendingLogin ??= restoreSession().finally(() => {
+    pendingLogin = undefined;
+  });
+  session = await pendingLogin;
+  return session.accessToken;
+}
+
+async function restoreSession(): Promise<Session> {
+  if (!process.env.HERMES_HOME) {
+    return authenticate(session?.refreshToken);
+  }
+  return profileSession({ portal: getDomain(), ...credentials() }, session?.accessToken, authenticate);
+}
+
+function credentials() {
+  const login = process.env.MEGAPLAN_LOGIN?.trim();
   const password = process.env.MEGAPLAN_PASSWORD;
   if (!login || !password) {
-    throw new Error("Either MEGAPLAN_TOKEN or (MEGAPLAN_LOGIN + MEGAPLAN_PASSWORD) must be set");
+    throw new Error("Megaplan requires a username and password.");
   }
+  return { login, password };
+}
 
+async function authenticate(refreshToken?: string): Promise<Session> {
   const form = new FormData();
-  form.set("username", login);
-  form.set("password", password);
-  form.set("grant_type", "password");
+  if (refreshToken) {
+    form.set("grant_type", "refresh_token");
+    form.set("refresh_token", refreshToken);
+  } else {
+    const { login, password } = credentials();
+    form.set("grant_type", "password");
+    form.set("username", login);
+    form.set("password", password);
+  }
+  return exchangeCredentials(form);
+}
+
+async function exchangeCredentials(form: FormData): Promise<Session> {
   const response = await fetch(`${getBaseUrl()}/auth/access_token`, {
     method: "POST",
     headers: { Accept: "application/json" },
@@ -43,23 +87,29 @@ async function authenticate(): Promise<string> {
   });
 
   if (!response.ok) {
+    if (form.has("refresh_token") && [400, 401].includes(response.status)) {
+      await response.body?.cancel();
+      return authenticate();
+    }
     throw new Error(`Megaplan auth failed (${response.status})`);
   }
-
-  const data = (await response.json()) as { access_token?: string; data?: { access_token?: string } };
-  const token = data.access_token ?? data.data?.access_token;
-  if (!token) throw new Error("Megaplan auth: no access_token in response");
-  return token;
-}
-
-async function getToken(): Promise<string> {
-  const envToken = process.env.MEGAPLAN_TOKEN;
-  if (envToken) return envToken;
-
-  if (cachedToken) return cachedToken;
-
-  cachedToken = await authenticate();
-  return cachedToken;
+  const payload = await response.json().catch((error: unknown) => {
+    if (error instanceof SyntaxError) {
+      throw new Error("Invalid Megaplan authentication response.");
+    }
+    throw error;
+  }) as { data?: unknown };
+  const parsed = TOKEN_RESPONSE.safeParse(payload?.data ?? payload);
+  if (!parsed.success) {
+    throw new Error("Invalid Megaplan authentication response.");
+  }
+  const { access_token, refresh_token, expires_in } = parsed.data;
+  const previous = form.get("refresh_token");
+  return {
+    accessToken: access_token,
+    refreshToken: refresh_token ?? (typeof previous === "string" ? previous : undefined),
+    expiresAt: expires_in ? Date.now() + expires_in * 1000 : Number.MAX_SAFE_INTEGER,
+  };
 }
 
 export async function megaplanGet(path: string, params?: Record<string, unknown>): Promise<unknown> {
@@ -88,11 +138,11 @@ async function megaplanRequest(method: "GET" | "POST", path: string, body?: unkn
     }
     const { status } = response;
     await response.body?.cancel();
-    const renewToken = status === 401 && cachedToken !== null;
-    if (renewToken) {
-      cachedToken = null;
+    const renewToken = status === 401 && session !== undefined;
+    if (renewToken && session?.accessToken === token) {
+      session.expiresAt = 0;
     }
-    if (attempt === maxAttempts || (!renewToken && status !== 429 && status < 500)) {
+    if (attempt === maxAttempts || (renewToken && attempt > 1) || (!renewToken && status !== 429 && status < 500)) {
       throw new Error(`Megaplan HTTP ${status}`);
     }
     if (!renewToken) {
