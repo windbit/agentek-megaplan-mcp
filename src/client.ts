@@ -137,14 +137,15 @@ async function megaplanRequest(method: "GET" | "POST", path: string, body?: unkn
       return readApiResponse(response);
     }
     const { status } = response;
-    await response.body?.cancel();
     const renewToken = status === 401 && session !== undefined;
     if (renewToken && session?.accessToken === token) {
       session.expiresAt = 0;
     }
     if (attempt === maxAttempts || (renewToken && attempt > 1) || (!renewToken && status !== 429 && status < 500)) {
-      throw new Error(`Megaplan HTTP ${status}`);
+      const problem = status === 422 ? await response.json().catch(() => undefined) : undefined;
+      throw apiError(status, problem, method);
     }
+    await response.body?.cancel();
     if (!renewToken) {
       await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** (attempt - 1)));
     }
@@ -156,7 +157,36 @@ async function readApiResponse(response: Response): Promise<unknown> {
   const result = await response.json() as { meta?: { status?: number } };
   const status = result?.meta?.status;
   if (typeof status === "number" && status >= 400) {
-    throw new Error(`Megaplan API error (${status})`);
+    throw apiError(status, result);
   }
   return result;
+}
+
+function apiError(status: number, payload: unknown, method?: string): Error {
+  const hints: Record<number, string> = {
+    400: "Проверьте параметры запроса.",
+    401: "Войдите в Мегаплан заново в настройках подключения.",
+    402: "Мегаплан запросил оплату. Уточните условия доступа у администратора портала.",
+    403: "Мегаплан отказал в доступе. Проверьте права сотрудника на раздел или карточку.",
+    404: "Проверьте тип карточки и её внутренний id.",
+    429: "Мегаплан ограничил частоту запросов. Сделайте паузу перед следующим чтением.",
+  };
+  const fallback = method === "POST"
+    ? "Результат записи неизвестен. Проверьте карточку перед повтором."
+    : "Мегаплан не смог обработать запрос. Повторите чтение позже.";
+  const hint = status === 422 ? validationHint(payload) : hints[status] ?? fallback;
+  return new Error(`Megaplan HTTP ${status}. ${hint}`);
+}
+
+function validationHint(payload: unknown): string {
+  const parsed = z.object({ meta: z.object({ errors: z.array(z.object({
+    field: z.string().nullish(), message: z.string().optional(),
+  })) }) }).safeParse(payload);
+  const issue = parsed.success ? parsed.data.meta.errors[0] : undefined;
+  const field = issue?.field ?? / at [\w\\]+\.(\w+)/.exec(issue?.message ?? "")?.[1];
+  if (field === "limit") {
+    return "Мегаплан отклонил размер страницы. Передайте limit целым числом от 1 до 100.";
+  }
+  const parameter = field && /^[a-zA-Z][a-zA-Z0-9_.]{0,48}$/.test(field) ? ` «${field}»` : "";
+  return `Мегаплан отклонил параметры${parameter}. Проверьте типы полей и id. Не повторяйте запрос без изменений.`;
 }

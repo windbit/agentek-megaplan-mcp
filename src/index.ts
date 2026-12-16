@@ -15,21 +15,28 @@ import { registerCrmTools } from "./tools/crm.js";
 export function createServer(): McpServer {
   const server = new McpServer({
     name: "megaplan-mcp",
-    version: "1.1.0",
-  });
+    version: "1.2.0",
+  }, { instructions: [
+    "Проверка связи: вызови list_clients с limit 1. Не создавай записи для проверки.",
+    "Для поиска клиента используй find_clients, затем get_client и list_client_deals с id клиента.",
+    "Для сделки используй get_deals с номером в search, затем get_deal с внутренним id. Для списка опусти search.",
+    "Пустая выдача поиска означает отсутствие совпадений по запросу. Не делай вывод о всей базе.",
+    "При 422 исправь параметры. При паузе Hermes сообщи о временной паузе и дождись её окончания.",
+    "Об оплате сообщай только при явном подтверждении сервиса. После сбоя записи сначала проверь результат.",
+  ].join(" ") });
   registerCrmTools(server);
 
   // ── Tasks ──
   server.tool(
     "get_tasks",
-    "List tasks from Megaplan with filters by status, responsible user, and search.",
+    "Показать задачи Мегаплана. Для поиска укажите часть названия в search. Для карточки передайте id в get_task.",
     getTasksSchema.shape,
     async (params) => ({ content: [{ type: "text", text: await handleGetTasks(params) }] }),
   );
 
   server.tool(
     "create_task",
-    "Create a new task in Megaplan with name, description, responsible user, and deadline.",
+    "Создать задачу. Сначала найдите ответственного через get_employees, затем передайте его id.",
     createTaskSchema.shape,
     async (params) => ({ content: [{ type: "text", text: await handleCreateTask(params) }] }),
   );
@@ -37,14 +44,14 @@ export function createServer(): McpServer {
   // ── Deals ──
   server.tool(
     "get_deals",
-    "List deals from Megaplan with filters by status, responsible user, and search.",
+    "Список сделок. В search укажите номер сделки. Для сделок клиента используйте list_client_deals с id клиента.",
     getDealsSchema.shape,
     async (params) => ({ content: [{ type: "text", text: await handleGetDeals(params) }] }),
   );
 
   server.tool(
     "create_deal",
-    "Create a new deal in Megaplan with name, pipeline, responsible user, and amount.",
+    "Создать сделку. Укажите название и id схемы сделки. Проверяйте клиента и ответственного перед записью.",
     createDealSchema.shape,
     async (params) => ({ content: [{ type: "text", text: await handleCreateDeal(params) }] }),
   );
@@ -52,7 +59,7 @@ export function createServer(): McpServer {
   // ── Projects ──
   server.tool(
     "get_projects",
-    "List projects from Megaplan with filters by status and search.",
+    "Показать проекты Мегаплана или найти проект по названию.",
     getProjectsSchema.shape,
     async (params) => ({ content: [{ type: "text", text: await handleGetProjects(params) }] }),
   );
@@ -60,7 +67,7 @@ export function createServer(): McpServer {
   // ── Employees ──
   server.tool(
     "get_employees",
-    "List employees from Megaplan with search and department filter.",
+    "Показать сотрудников или найти сотрудника по фамилии. Для назначения задачи используйте его id.",
     getEmployeesSchema.shape,
     async (params) => ({ content: [{ type: "text", text: await handleGetEmployees(params) }] }),
   );
@@ -68,14 +75,14 @@ export function createServer(): McpServer {
   // ── Comments ──
   server.tool(
     "get_comments",
-    "List comments for a task, deal, or project in Megaplan.",
+    "Прочитать комментарии к клиенту, сделке, задаче, делу или проекту.",
     getCommentsSchema.shape,
     async (params) => ({ content: [{ type: "text", text: await handleGetComments(params) }] }),
   );
 
   server.tool(
     "create_comment",
-    "Add a comment to a task, deal, or project in Megaplan.",
+    "Добавить комментарий в карточку клиента, сделки, задачи, дела или проекта.",
     createCommentSchema.shape,
     async (params) => ({ content: [{ type: "text", text: await handleCreateComment(params) }] }),
   );
@@ -91,7 +98,7 @@ export function createServer(): McpServer {
           role: "user" as const,
           content: {
             type: "text" as const,
-            text: "Используй get_tasks с filter_status='active' чтобы получить мои активные задачи. Покажи список задач с дедлайнами, отсортируй по срочности. Если задача просрочена — отметь. Формат: компактная таблица с колонками: Задача, Дедлайн, Статус, Приоритет.",
+            text: "Используй get_tasks, проверь ответственных и сроки. Покажи активные задачи на сегодня и просроченные. Укажи, если просмотрел не все страницы.",
           },
         },
       ],

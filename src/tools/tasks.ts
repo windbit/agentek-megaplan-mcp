@@ -1,25 +1,11 @@
 import { z } from "zod";
-import { megaplanGet, megaplanPost } from "../client.js";
+import { megaplanPost } from "../client.js";
+import { listRecords, listSchema } from "./lists.js";
 
-export const getTasksSchema = z.object({
-  filter_status: z.string().optional().describe("Filter by status (e.g. active, completed, delayed)"),
-  filter_responsible_id: z.string().optional().describe("Filter by responsible employee ID"),
-  search: z.string().optional().describe("Search by task name"),
-  limit: z.number().int().min(1).max(100).default(25).describe("Results per page"),
-  offset: z.number().int().default(0).describe("Offset for pagination"),
-});
+export const getTasksSchema = listSchema;
 
 export async function handleGetTasks(params: z.infer<typeof getTasksSchema>): Promise<string> {
-  const query: Record<string, string> = {
-    limit: String(params.limit),
-    offset: String(params.offset),
-  };
-  if (params.filter_status) query["filter[status]"] = params.filter_status;
-  if (params.filter_responsible_id) query["filter[responsible]"] = params.filter_responsible_id;
-  if (params.search) query["search"] = params.search;
-
-  const result = await megaplanGet("/task", query);
-  return JSON.stringify(result, null, 2);
+  return listRecords("task", params);
 }
 
 export const createTaskSchema = z.object({
@@ -36,9 +22,15 @@ export async function handleCreateTask(params: z.infer<typeof createTaskSchema>)
     name: params.name,
     responsible: { id: params.responsible_id, contentType: "Employee" },
   };
-  if (params.description) body.description = params.description;
-  if (params.deadline) body.deadline = params.deadline;
-  if (params.parent_id) body.parent = { id: params.parent_id, contentType: "Task" };
+  if (params.description) {
+    body.subject = params.description;
+  }
+  if (params.deadline) {
+    body.deadline = { contentType: "DateTime", value: params.deadline };
+  }
+  if (params.parent_id) {
+    body.parent = { id: params.parent_id, contentType: "Task" };
+  }
 
   const result = await megaplanPost("/task", body);
   return JSON.stringify(result, null, 2);
