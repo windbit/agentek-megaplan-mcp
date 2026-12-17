@@ -1,6 +1,6 @@
 {
   "name": "agentek-megaplan-mcp",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "MCP server for Megaplan — tasks, deals, project management (Russia)",
   "type": "module",
   "main": "dist/index.js",
